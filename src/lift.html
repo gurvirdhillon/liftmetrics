@@ -32,10 +32,6 @@
         <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5"/></symbol>
         <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
         <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></symbol>
-        <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
-        <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20v-7h3v7zM10.500 20V5h3v15zM16 20V9h3v11z"/></symbol>
-        <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.500A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.500C20 15 12 20 12 20z"/></symbol>
-        <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.500-6 8-6s8 2 8 6"/></symbol>
     </svg>
 
     <main id="app"><p class="loading" role="status">Loading…</p></main>
@@ -64,12 +60,12 @@
         <button type="button" class="btn btn-danger" data-action="discard">Discard workout</button>
     </dialog>
 
-    <nav class="navbar" aria-label="Main">
-        <a href="index.html"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
-        <a href="lift.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-dumbbell"/></svg><span>Log</span></a>
-        <a data-insights-link href="http://localhost:8501" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Insights</span></a>
-        <a href="wellness.html"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>Wellness</span></a>
-        <a href="profile.html"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profile</span></a>
+    <nav class="navbar">
+        <a href="index.html" class="navbar-link"><img src="img/home_icon.png" class="icon_img" alt=""><span>Home</span></a>
+        <a href="lift.html" class="navbar-link navbar-link--active" aria-current="page"><img src="img/plus_icon.png" class="icon_img" alt=""><span>Log</span></a>
+        <a data-insights-link href="http://localhost:8501" target="_blank" rel="noopener" class="navbar-link"><img src="img/workout_insights.jpg" class="icon_img" alt=""><span>Insights</span></a>
+        <a class="navbar-link wellness-nav-link" href="wellness.html"><b aria-hidden="true">♥</b><span>Wellness</span></a>
+        <a href="profile.html" class="navbar-link"><img src="img/profile_icon.jpg" class="icon_img" alt=""><span>Profile</span></a>
     </nav>
 
     <script src="lift.js" type="module"></script>

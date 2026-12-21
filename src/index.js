@@ -1,4 +1,5 @@
 import { authenticatedFetch, getAuthenticatedUser, handleAuthRedirect, login, logout } from "./auth.js";
+import { pickPlanSession } from "./workout-session.js";
 
 let isAuthenticated = false;
 
@@ -8,11 +9,6 @@ function startOfWeek() {
   date.setHours(0, 0, 0, 0);
   date.setDate(date.getDate() - day + 1);
   return date;
-}
-
-function getTodayPlanSession(plan) {
-  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date().getDay()];
-  return plan?.sessions?.find((session) => session.day === day) || plan?.sessions?.[0];
 }
 
 async function loadHomeDashboard(user) {
@@ -37,10 +33,11 @@ async function loadHomeDashboard(user) {
     const workoutsData = await workoutsResponse.json();
     if (!workoutsResponse.ok) throw new Error("Could not load workout history.");
 
-    const nextSession = getTodayPlanSession(planData?.plan);
-    if (nextSession) {
-      nextTitle.textContent = nextSession.name;
-      nextDetail.textContent = `${nextSession.day} · ${planData.plan.durationMinutes || "Flexible"} min session`;
+    // Same picker as the Log page, so both always offer the same session.
+    const next = pickPlanSession(planData?.plan);
+    if (next) {
+      nextTitle.textContent = next.session.name;
+      nextDetail.textContent = `${next.isToday ? "Today" : next.session.day} · ${planData.plan.durationMinutes || "Flexible"} min session`;
     } else {
       nextTitle.textContent = "Build your next session";
       nextDetail.textContent = "Create a personalised plan, or log a workout whenever you are ready.";

@@ -189,10 +189,14 @@ details[open] summary .icon { transform: rotate(180deg); }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 
 /* Navigation is hidden mid-workout to leave room for the main actions. */
-.navbar { position: fixed; inset: auto 0 0; z-index: 3; display: none; min-height: var(--nav-height); padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--bg-deep); }
+.navbar { position: fixed; inset: auto 0 0; z-index: 3; display: none; align-items: center; min-height: 64px; padding: 8px max(16px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-top: 1px solid #ddd; background: #fff; }
 [data-view="start"] .navbar, [data-view="saved"] .navbar, [data-view="message"] .navbar, [data-view="loading"] .navbar { display: flex; }
-.navbar a { display: grid; flex: 1; min-width: 44px; place-items: center; align-content: center; gap: 3px; color: #b9c7e4; font-size: .74rem; font-weight: 600; text-decoration: none; }
-.navbar a[aria-current] { color: var(--mint); }
+.navbar-link { display: grid; flex: 1 1 0; min-width: 44px; min-height: 44px; place-items: center; gap: 3px; color: #243046; font: 700 clamp(.65rem, 1.8vw, .78rem)/1 Arial, sans-serif; text-decoration: none; }
+.navbar-link--active { color: #087d6e; }
+.navbar-link:focus-visible { outline: 3px solid #087d6e; outline-offset: -3px; border-radius: 8px; }
+.icon_img { width: 26px; height: auto; }
+.wellness-nav-link b { font-size: clamp(22px, 4vw, 29px); line-height: .9; }
+@media (max-width: 480px) { .icon_img { width: 24px; } }
 
 @media (max-width: 359px) {
   .stepper-pair { gap: 8px; }
