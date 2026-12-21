@@ -96,16 +96,15 @@
             <dl class="profile-details">
                 <div><dt>Goal</dt><dd id="summary-goal"></dd></div>
                 <div><dt>Fitness level</dt><dd id="summary-fitness"></dd></div>
-                <div><dt>Available days</dt><dd id="summary-days"></dd></div>
+                <div><dt>Training days</dt><dd id="summary-days"></dd></div>
                 <div><dt>Time per session</dt><dd id="summary-timespent"></dd></div>
                 <div><dt>Workout location</dt><dd id="summary-equipment"></dd></div>
-                <div><dt>Current activity</dt><dd id="summary-activity"></dd></div>
             </dl>
         </section>
 
         <section class="profile-card" aria-labelledby="goals-heading">
             <div class="section-heading"><div><p class="section-eyebrow">GOALS</p><h3 id="goals-heading">Your weekly targets</h3><p class="section-description">Set the targets used across your food log and dashboard.</p></div></div>
-            <form id="goals-form" class="goals-form"><label>Calories per day<input id="goal-calories" type="number" min="500" max="10000" step="50" required></label><label>Protein per day (g)<input id="goal-protein" type="number" min="10" max="1000" step="5" required></label><label>Workouts per week<input id="goal-workouts" type="number" min="1" max="7" step="1" required></label><button type="submit">Save goals</button><p id="goals-status" role="status" aria-live="polite"></p></form>
+            <form id="goals-form" class="goals-form"><label>Calories per day<input id="goal-calories" type="number" min="500" max="10000" step="50" required></label><label>Protein per day (g)<input id="goal-protein" type="number" min="10" max="1000" step="5" required></label><button type="submit">Save goals</button><p id="goals-status" role="status" aria-live="polite"></p></form>
         </section>
 
         <section class="profile-card workout-history-preview" aria-labelledby="recent-workouts-heading">
@@ -145,7 +144,7 @@
     </main>
 
     <form id="onboarding-form" style="display: none;">
-        <p class="progress-text" id="progress-text">Step 1 of 6</p>
+        <p class="progress-text" id="progress-text">Step 1 of 5</p>
       
         <section class="form-step active" id="step-1">
           <h2 class="question_asked">What is your goal?</h2>
@@ -190,7 +189,7 @@
         </section>
       
         <section class="form-step" id="step-2">
-          <h2 class="question_asked">Which days are you available?</h2>
+          <h2 class="question_asked">Which days do you want to train?</h2>
       
           <div class="pill-grid">
             <label class="pill-option"><input type="checkbox" name="days" value="Mon"><span>Mon</span></label>
@@ -257,20 +256,6 @@
         </section>
       
         <section class="form-step" id="step-5">
-          <h2 class="question_asked">How many days per week do you usually work out?</h2>
-      
-          <div class="slider-wrap">
-            <input type="range" id="activity-level" name="activity_level" min="1" max="7" value="3">
-            <p class="slider-value"><span id="activity-output">3</span> days / week</p>
-          </div>
-      
-          <div class="step-actions">
-            <button type="button" class="secondary-btn" data-back="step-4">Back</button>
-            <button type="button" data-next="step-6">Proceed</button>
-          </div>
-        </section>
-      
-        <section class="form-step" id="step-6">
           <h2 class="question_asked">What is your fitness level?</h2>
       
           <div class="pill-grid">
@@ -289,7 +274,7 @@
           </div>
       
           <div class="step-actions">
-            <button type="button" class="secondary-btn" data-back="step-5">Back</button>
+            <button type="button" class="secondary-btn" data-back="step-4">Back</button>
             <button type="submit">Generate Plan</button>
           </div>
         </section>

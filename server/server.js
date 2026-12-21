@@ -1,10 +1,12 @@
+// Must be the first import: ES module imports are evaluated before this file's
+// body runs, so modules like ./auth.js read process.env at import time.
+import "dotenv/config";
 import express from "express";
 import uuid from "uuid-random";
 import path from "path";
 import { Pool } from "pg";
 import cors from "cors";
 import { fileURLToPath } from "url";
-import dotenv from "dotenv";
 import { Server } from "socket.io";
 import http from "http";
 import helmet from "helmet";
@@ -20,8 +22,6 @@ import { applyWellnessSafety } from "./wellness-safety.js";
 import { comparePlanCompletion } from "./plan-completion.js";
 import { calculateReadiness, validateWellnessCheckin } from "./wellness.js";
 import { searchExerciseDb } from "./exercise-db.js";
-
-dotenv.config();
 
 const app = express();
 const server = http.createServer(app);

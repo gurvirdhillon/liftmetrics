@@ -53,19 +53,20 @@ const templates = {
   }
 };
 
-function selectDays(days, count) {
-  const available = [...new Set(days)].filter((day) => dayOrder.includes(day)).sort((a, b) => dayOrder.indexOf(a) - dayOrder.indexOf(b));
-  if (available.length <= count) return available;
+// Leaves at least one rest day in the week.
+const MAX_SESSIONS = 6;
 
-  return Array.from({ length: count }, (_, index) => available[Math.round(index * (available.length - 1) / (count - 1))]);
+function selectDays(days) {
+  const available = [...new Set(days)].filter((day) => dayOrder.includes(day)).sort((a, b) => dayOrder.indexOf(a) - dayOrder.indexOf(b));
+  if (available.length <= MAX_SESSIONS) return available;
+
+  return Array.from({ length: MAX_SESSIONS }, (_, index) => available[Math.round(index * (available.length - 1) / (MAX_SESSIONS - 1))]);
 }
 
 export function generatePlan(profile, adaptation = {}) {
   const template = templates[profile.goal];
   if (!template) throw new Error("A supported goal is required to generate a plan.");
 
-  const activityLevel = Number(profile.activity_level) || Math.min(profile.days.length, 3);
-  const sessionCount = Math.min(profile.days.length, Math.max(1, Math.min(activityLevel, 6)));
   const equipment = profile.equipment === "home" ? "home" : "gym";
   const exerciseLimit = Number(profile.timespent) <= 30 ? 3 : Number(profile.timespent) <= 45 ? 4 : 5;
 
@@ -78,7 +79,7 @@ export function generatePlan(profile, adaptation = {}) {
     adaptation: adaptation.reduceVolume
       ? { mode: "deload", note: "Your recent effort was high, so this plan starts with reduced volume. Keep 2–3 reps in reserve." }
       : { mode: "progress", note: "Progress one main lift only when form and recovery both feel solid." },
-    sessions: selectDays(profile.days, sessionCount).map((day, index) => {
+    sessions: selectDays(profile.days).map((day, index) => {
       const session = template[equipment][index % template[equipment].length];
       const adjustedLimit = adaptation.reduceVolume ? Math.max(2, exerciseLimit - 1) : exerciseLimit;
       return { day, name: session.name, exercises: session.exercises.slice(0, adjustedLimit).map(([name, prescription, rest]) => ({ name, prescription, rest })) };

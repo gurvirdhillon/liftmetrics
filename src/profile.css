@@ -523,20 +523,6 @@ input[type="radio"]:checked + .image-option .description-icon {
   margin-top: 30px;
 }
 
-.slider-wrap {
-  max-width: 520px;
-  margin: 30px auto 0;
-  text-align: center;
-}
-
-.slider-wrap input[type="range"] {
-  width: 100%;
-}
-
-.slider-value {
-  margin-top: 14px;
-}
-
 @keyframes fadeSlide {
   from {
     opacity: 0;
@@ -577,11 +563,6 @@ body {
 
   .pill-option.large span {
     min-width: 150px;
-  }
-
-  .slider-wrap {
-    width: 100%;
-    padding: 0 10px;
   }
 }
 
@@ -674,15 +655,6 @@ body {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
-  }
-
-  .slider-wrap {
-    width: 100%;
-    margin-top: 24px;
-  }
-
-  .slider-value {
-    font-size: 0.95rem;
   }
 }
 

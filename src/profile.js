@@ -3,7 +3,9 @@ import { authenticatedFetch, getAuthClient, handleAuthRedirect, login, logout } 
 let auth0 = null;
 let currentUser = null;
 
-const STEP_COUNT = 6;
+const STEP_COUNT = 5;
+// Matches MAX_SESSIONS in server/plan-generator.js.
+const MAX_WEEKLY_SESSIONS = 6;
 
 function getStorageKey(user) {
   return `liftmetrics_onboarding_${user.sub}`;
@@ -22,8 +24,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (inviteFromLink) sessionStorage.setItem("liftmetrics_pending_trainer_invite", inviteFromLink);
   const steps = document.querySelectorAll(".form-step");
   const progressText = document.getElementById("progress-text");
-  const activitySlider = document.getElementById("activity-level");
-  const activityOutput = document.getElementById("activity-output");
   const form = document.getElementById("onboarding-form");
 
   const loadingState = document.getElementById("loading-state");
@@ -89,7 +89,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       days: [...document.querySelectorAll('input[name="days"]:checked')].map((day) => day.value),
       timespent: document.querySelector('input[name="timespent"]:checked')?.value || "",
       equipment: document.querySelector('input[name="equipment"]:checked')?.value || "",
-      activity_level: document.getElementById("activity-level")?.value || "",
       fitness_level: document.querySelector('input[name="fitness_level"]:checked')?.value || "",
       completed: false
     };
@@ -99,14 +98,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.querySelectorAll('#onboarding-form input[type="radio"], #onboarding-form input[type="checkbox"]').forEach((input) => {
       input.checked = false;
     });
-
-    if (activitySlider) {
-      activitySlider.value = 3;
-    }
-
-    if (activityOutput) {
-      activityOutput.textContent = "3";
-    }
   }
 
   function saveToLocalStorage(currentStep = null) {
@@ -185,13 +176,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (equipmentInput) equipmentInput.checked = true;
     }
 
-    if (data.activity_level && activitySlider) {
-      activitySlider.value = data.activity_level;
-      if (activityOutput) {
-        activityOutput.textContent = data.activity_level;
-      }
-    }
-
     if (data.fitness_level) {
       const fitnessInput = document.querySelector(`input[name="fitness_level"][value="${data.fitness_level}"]`);
       if (fitnessInput) fitnessInput.checked = true;
@@ -248,10 +232,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     if (stepId === "step-5") {
-      return true;
-    }
-
-    if (stepId === "step-6") {
       return !!document.querySelector('input[name="fitness_level"]:checked');
     }
 
@@ -300,17 +280,28 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("summary-days").textContent = profile.days?.length ? profile.days.join(", ") : "-";
     document.getElementById("summary-timespent").textContent = formatTimeSpent(profile.timespent);
     document.getElementById("summary-equipment").textContent = formatEquipment(profile.equipment);
-    document.getElementById("summary-activity").textContent = profile.activity_level ? `${profile.activity_level} days / week` : "-";
     document.getElementById("summary-fitness").textContent = formatFitnessLevel(profile.fitness_level);
   }
 
+  function saveGoals(dailyCalories, dailyProtein) {
+    const weeklyWorkouts = Math.min(getSavedProfile()?.days?.length || 0, MAX_WEEKLY_SESSIONS);
+    return authenticatedFetch("/api/goals", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dailyCalories, dailyProtein, weeklyWorkouts })
+    });
+  }
+
+  // Also keeps the weekly workout goal in step with the chosen training days.
   async function loadGoals() {
     try {
       const response = await authenticatedFetch("/api/goals"); const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load goals.");
       document.getElementById("goal-calories").value = data.goals.daily_calories;
       document.getElementById("goal-protein").value = data.goals.daily_protein;
-      document.getElementById("goal-workouts").value = data.goals.weekly_workouts;
+
+      const saveResponse = await saveGoals(data.goals.daily_calories, data.goals.daily_protein);
+      if (!saveResponse.ok) throw new Error("Could not update your weekly workout goal.");
     } catch (error) { document.getElementById("goals-status").textContent = error.message; }
   }
 
@@ -595,7 +586,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const status = document.getElementById("goals-status");
     try {
       status.textContent = "Saving…";
-      const response = await authenticatedFetch("/api/goals", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dailyCalories: Number(document.getElementById("goal-calories").value), dailyProtein: Number(document.getElementById("goal-protein").value), weeklyWorkouts: Number(document.getElementById("goal-workouts").value) }) });
+      const response = await saveGoals(Number(document.getElementById("goal-calories").value), Number(document.getElementById("goal-protein").value));
       const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not save goals.");
       status.textContent = "Goals saved.";
     } catch (error) { status.textContent = error.message; }
@@ -664,22 +655,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  if (activitySlider && activityOutput) {
-    activityOutput.textContent = activitySlider.value;
-
-    activitySlider.addEventListener("input", () => {
-      activityOutput.textContent = activitySlider.value;
-
-      const activeStep = document.querySelector(".form-step.active")?.id || "step-1";
-      saveToLocalStorage(activeStep);
-    });
-  }
-
   if (form) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
 
-      if (!validateStep("step-6")) {
+      if (!validateStep("step-5")) {
         alert("Please select your fitness level.");
         return;
       }
