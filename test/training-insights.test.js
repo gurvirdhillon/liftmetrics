@@ -20,3 +20,15 @@ test("does not show cardio-only entries as strength prescriptions", () => {
 test("gives a baseline recommendation when no workouts exist", () => {
   assert.equal(buildTrainingInsights([], now).recommendation.status, "ready");
 });
+
+test("compares progress between sessions when weight changes between sets", () => {
+  const workouts = [
+    { session_date: "2026-08-17", feeling_score: 5, exercises: [{ exercise_name: "Squat", sets: 1, reps: 5, weight_value: 90 }, { exercise_name: "Squat", sets: 2, reps: 5, weight_value: 100 }] },
+    { session_date: "2026-08-15", feeling_score: 5, exercises: [{ exercise_name: "Squat", sets: 3, reps: 5, weight_value: 110 }] }
+  ];
+  const [squat] = buildTrainingInsights(workouts, now).progressions;
+  assert.equal(squat.status, "hold");
+  assert.equal(squat.weight, 100);
+  assert.equal(squat.sets, 3);
+  assert.equal(squat.volume, 1450);
+});

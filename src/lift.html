@@ -3,131 +3,75 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Log your lift</title>
+    <title>Log workout | LiftMetrics</title>
     <meta name="theme-color" content="#07142f">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="img/pwa-192.png">
     <script src="pwa.js" defer></script>
-    <link rel="stylesheet" href="index.css">
+    <link rel="stylesheet" href="lift.css">
     <link rel="icon" type="image/png" href="img/logo.png">
     <script src="https://cdn.auth0.com/js/auth0-spa-js/1.13/auth0-spa-js.production.js" defer></script>
     <script src="insights-link.js" defer></script>
 </head>
-<body>
-    <h1 class="page-title">LiftMetrics</h1>
-    <p class="tagline">Record your workout session.</p>
-    <section id="active-plan-session" class="active-plan-session" hidden aria-live="polite"></section>
+<body data-view="loading">
+    <svg class="sprite" aria-hidden="true">
+        <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M9 10v4M15 10v4M18 7v10M21 10v4M9 12h6"/></symbol>
+        <symbol id="i-run" viewBox="0 0 24 24"><circle cx="15" cy="4.5" r="1.8"/><path d="M6 9l4-2 4 2-2.5 5 3.5 2.5V21M11.500 14L9 17H4.500M14 9l2 2.500h3.500"/></symbol>
+        <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3.500 2.200-4.500.3 1.500 1 2.200 1.800 2.500C9.500 8.500 10.500 5 12 3z"/></symbol>
+        <symbol id="i-stretch" viewBox="0 0 24 24"><circle cx="12" cy="4.500" r="1.800"/><path d="M4 8l8 2 8-2M12 10v5M12 15l-5 6M12 15l5 6"/></symbol>
+        <symbol id="i-ball" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8l4 3-1.500 4.500h-5L8 11zM12 3v5M21 11l-5 0M17.500 19l-3-3.500M6.500 19l3-3.500M3 11h5"/></symbol>
+        <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19C4 10 10 4 20 4c0 10-6 16-15 15zM5 19l8-8"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+        <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4M10 6l-6 6 6 6"/></symbol>
+        <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+        <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 2M20 4v5h-5M20 13a8 8 0 0 1-14 4l-2-2M4 20v-5h5"/></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></symbol>
+        <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+        <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20v-7h3v7zM10.500 20V5h3v15zM16 20V9h3v11z"/></symbol>
+        <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.500A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.500C20 15 12 20 12 20z"/></symbol>
+        <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.500-6 8-6s8 2 8 6"/></symbol>
+    </svg>
 
-    <!-- <a class="history-link" href="history.html">Workout History</a> -->
-    <div class="form_container">
-    <form id="workoutForm">
-        <div id="workout-validation" class="workout-validation" role="alert" hidden></div>
-        <div class="form_rec">
-            <div class="section_title">
-                <img src="img/dumbbell_icon.png" class="icon_img">
-                <p>Exercise Information</p>
-            </div>
-            <label>Date:</label>
-            <input type="date" id="DateInput" required>
-            <label>Session Duration: </label>
-        <div class="duration_input">
-            <input type="number" name="session_duration_hr" min="0" required>
-            <select name="duration_metric">
-                <option>mins</option>
-                <option>hours</option>
-            </select>
-        </div>
-            <div class="exercise_row">
-                <div class="input_group">
-                    <label>Session Type</label>
-                    <select name="workout_type">
-                        <option>Strength</option>
-                        <option>Cardio</option>
-                        <option>HIIT</option>
-                        <option>Mobility</option>
-                        <option>Sports</option>
-                        <option>Recovery</option>
-                    </select>
-                </div>
-            </div>
-            <p></p>
-            <label>How did you feel?</label>
-            <p></p>
-            <div style="display:flex; justify-content:space-between;"> 
-                <span>0<br>Super easy</span> 
-                <span>5<br>Moderate</span> 
-                <span>10<br>Super hard</span> 
-            </div> <input id="feelingRange" type="range" min="0" max="10" value="5" step="1" required>
-        </div>
-        <section class="form_rec performance-strength" aria-labelledby="strength-performance-title">
-            <div class="section_title">
-                <img src="img/dumbbell_icon.png" class="icon_img" alt="">
-                <p id="strength-performance-title">Strength performance</p>
-            </div>
-            <p class="form-hint">Add every movement you performed. Your last saved workout can be used as a starting point.</p>
-            <div id="exercise-entries" class="exercise-entries"></div>
-            <div class="entry-actions"><button type="button" id="add-exercise">Add exercise</button><button type="button" id="repeat-workout" class="secondary-btn">Repeat last workout</button></div>
-        </section>
+    <main id="app"><p class="loading" role="status">Loading…</p></main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-        <section class="form_rec performance-cardio" style="display:none;" aria-labelledby="cardio-performance-title">
-            <div class="section_title">
-                <img src="img/dumbbell_icon.png" class="icon_img" alt="">
-                <p id="cardio-performance-title">Cardio performance</p>
-            </div>
-            <div class="performance_row">
-                <div class="input_group">
-                    <label for="distance">Distance</label>
-                    <input id="distance" type="number" step="0.1" name="distance" inputmode="decimal">
-                </div>
-                <div class="input_group">
-                    <label for="distance-unit">Distance unit</label>
-                    <select id="distance-unit" name="distance_unit">
-                        <option>km</option>
-                        <option>miles</option>
-                    </select>
-                </div>
-                <div class="input_group">
-                    <label for="calories">Calories burned</label>
-                    <input id="calories" type="number" min="0" name="calories" inputmode="numeric">
-                </div>
-                <div class="input_group">
-                    <label for="pace">Average pace (min/km)</label>
-                    <input id="pace" type="number" min="0" step="0.1" name="pace" inputmode="decimal">
-                </div>
-            </div>
-        </section>
+    <dialog id="exercise-sheet" class="sheet" aria-labelledby="exercise-sheet-title">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <h2 id="exercise-sheet-title">Add exercise</h2>
+        <label class="search-field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="visually-hidden">Search exercises</span>
+            <input id="exercise-search" type="search" maxlength="100" placeholder="Search exercises…" autocomplete="off"></label>
+        <div id="exercise-results" class="exercise-results" aria-live="polite"></div>
+        <button type="button" class="btn btn-outline" data-action="close-sheet">Cancel</button>
+    </dialog>
 
-        <div class="form_rec">
-            <div class="input_group">
-            <div class="section_title">
-                <img src="img/physiology.jpeg" class="icon_img">
-                <label>Physiology</label>
+    <dialog id="options-sheet" class="sheet" aria-labelledby="options-sheet-title">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <h2 id="options-sheet-title">Workout details</h2>
+        <label class="field">Workout date<input id="options-date" type="date" required></label>
+        <fieldset class="field"><legend>Weight unit</legend>
+            <div class="segmented">
+                <label><input type="radio" name="unit" value="kg"><span>kg</span></label>
+                <label><input type="radio" name="unit" value="lbs"><span>lbs</span></label>
             </div>
-            <p>Avg BPM:</p>
-            <input type="number" min="1" name="avg_bpm">
-            <p>Max BPM:</p>
-            <input type="number" min="1" name="max_bpm">
-            <p>Water intake(L):</p>
-            <input type="number" name="water_intake">
+        </fieldset>
+        <button type="button" class="btn btn-primary" data-action="close-sheet">Done</button>
+        <button type="button" class="btn btn-danger" data-action="discard">Discard workout</button>
+    </dialog>
 
-        </div>
-        <input type="submit">
-        <button type="button" id="discard-workout-draft" class="secondary-btn" hidden>Discard saved draft</button>
-        <p id="workout-draft-status" class="workout-draft-status" role="status" hidden></p>
-        <p id="workout-completion" class="workout-completion" role="status" hidden></p>
-    </div>
-        </form>
-
-    <nav class="navbar">
-        <a href="index.html" class="navbar-link"><img src="img/home_icon.png" class="icon_img" alt=""><span>Home</span></a>
-        <a href="lift.html" class="navbar-link navbar-link--active" aria-current="page"><img src="img/plus_icon.png" class="icon_img" alt=""><span>Log</span></a>
-        <a data-insights-link href="http://localhost:8501" target="_blank" rel="noopener" class="navbar-link"><img src="img/workout_insights.jpg" class="icon_img" alt=""><span>Insights</span></a>
-        <a class="navbar-link wellness-nav-link" href="wellness.html"><b aria-hidden="true">♥</b><span>Wellness</span></a>
-        <a href="profile.html" class="navbar-link"><img src="img/profile_icon.jpg" class="icon_img" alt=""><span>Profile</span></a>
+    <nav class="navbar" aria-label="Main">
+        <a href="index.html"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
+        <a href="lift.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-dumbbell"/></svg><span>Log</span></a>
+        <a data-insights-link href="http://localhost:8501" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Insights</span></a>
+        <a href="wellness.html"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>Wellness</span></a>
+        <a href="profile.html"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg><span>Profile</span></a>
     </nav>
 
-<script src="lift.js" type="module"></script>
-
-
+    <script src="lift.js" type="module"></script>
 </body>
 </html>

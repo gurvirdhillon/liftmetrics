@@ -8,3 +8,9 @@ test("compares completed exercises with the selected planned session", () => {
   assert.deepEqual(result.skippedExercises, ["Leg Press"]);
   assert.deepEqual(result.extraExercises, ["Calf Raise"]);
 });
+
+test("counts an extra exercise once when its weight changed between sets", () => {
+  const result = comparePlanCompletion({ exercises: [{ name: "Squat" }] }, [{ exercise_name: "Squat" }, { exercise_name: "Calf Raise" }, { exercise_name: "Calf Raise" }]);
+  assert.deepEqual(result.extraExercises, ["Calf Raise"]);
+  assert.match(result.summary, /added 1 extra/);
+});

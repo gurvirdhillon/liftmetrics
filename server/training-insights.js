@@ -16,6 +16,21 @@ function daysSince(value, now) { return Math.floor((now - asDate(value)) / MS_PE
 function volume(entry) { return Number(entry.sets || 0) * Number(entry.reps || 0) * Number(entry.weight_value || 0); }
 function estimatedOneRepMax(entry) { return Number(entry.weight_value || 0) * (1 + Number(entry.reps || 0) / 30); }
 
+// One session can hold several rows for an exercise when the weight or reps changed
+// between sets. Combine them so progress is compared between sessions, not between sets.
+function combineExerciseRows(entries) {
+  const combined = new Map();
+  for (const entry of entries) {
+    if (!entry.exercise_name) continue;
+    const item = { ...entry, oneRm: estimatedOneRepMax(entry), volume: volume(entry) };
+    const current = combined.get(entry.exercise_name);
+    if (!current) { combined.set(entry.exercise_name, item); continue; }
+    const best = item.oneRm > current.oneRm ? item : current;
+    combined.set(entry.exercise_name, { ...best, sets: Number(current.sets || 0) + Number(item.sets || 0), volume: current.volume + item.volume });
+  }
+  return [...combined.values()];
+}
+
 export function buildTrainingInsights(workouts, now = new Date()) {
   const sorted = [...workouts].sort((a, b) => asDate(b.session_date) - asDate(a.session_date));
   const recent = sorted.filter((workout) => daysSince(workout.session_date, now) <= 7);
@@ -35,10 +50,9 @@ export function buildTrainingInsights(workouts, now = new Date()) {
   const exerciseHistory = new Map();
   const muscleVolume = {};
   for (const workout of sorted) {
-    for (const entry of workout.exercises || []) {
-      if (!entry.exercise_name) continue;
+    for (const entry of combineExerciseRows(workout.exercises || [])) {
       const key = entry.exercise_name;
-      const item = { ...entry, session_date: workout.session_date, oneRm: estimatedOneRepMax(entry), volume: volume(entry) };
+      const item = { ...entry, session_date: workout.session_date };
       exerciseHistory.set(key, [...(exerciseHistory.get(key) || []), item]);
       if (daysSince(workout.session_date, now) <= 7) {
         for (const muscle of muscleGroups[key] || []) muscleVolume[muscle] = (muscleVolume[muscle] || 0) + Number(entry.sets || 0);

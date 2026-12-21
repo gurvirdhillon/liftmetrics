@@ -1,440 +1,765 @@
-import { authenticatedFetch, getAuthenticatedUser } from "./auth.js";
+import { authenticatedFetch, getAuthenticatedUser, login } from "./auth.js";
+import {
+  buildExerciseRows, convertWeight, inferPlanWorkoutType, localDate, parsePace, parsePrescription, parseRest,
+  pickPlanSession, recentExercises, summariseWorkoutExercises, timerMinutes, toNumber, totalVolume
+} from "./workout-session.js";
 
-function limitDate() {
-  const today = new Date().toISOString().split("T")[0];
-  document.querySelector("#DateInput").setAttribute("max", today);
-}
+const PENDING_PLAN_KEY = "liftmetrics_active_plan_session";
+const UNIT_KEY = "liftmetrics:weight-unit";
+const DEFAULT_REST = 90;
+const RESUME_WINDOW_MS = 3 * 60 * 60 * 1000;
+const WORKOUT_TYPES = [["Strength", "dumbbell"], ["Cardio", "run"], ["HIIT", "flame"], ["Mobility", "stretch"], ["Sports", "ball"], ["Recovery", "leaf"]];
+const COMMON_EXERCISES = ["Bench Press", "Squat", "Deadlift", "Overhead Press", "Barbell Row", "Pull Ups", "Lat Pulldown", "Bicep Curl", "Tricep Extension", "Leg Press", "Leg Curl", "Leg Extension", "Calf Raise"];
+// Limits match the column sizes in workout_sessions and exercise_entries.
+const STEPPERS = {
+  targetSets: { label: "Sets", step: () => 1, max: 99, decimals: false },
+  reps: { label: "Reps", step: () => 1, max: 999, decimals: false },
+  weight: { label: "Weight", step: (unit) => (unit === "lbs" ? 5 : 2.5), max: 9999, decimals: true }
+};
 
-async function getAuthenticatedUserId() {
-  const user = await getAuthenticatedUser();
-  if (!user?.sub) {
-    throw new Error("Please log in before saving a workout.");
-  }
-  return user.sub;
-}
+const app = document.querySelector("#app");
+const toast = document.querySelector("#toast");
+const exerciseSheet = document.querySelector("#exercise-sheet");
+const exerciseSearch = document.querySelector("#exercise-search");
+const exerciseResults = document.querySelector("#exercise-results");
+const optionsSheet = document.querySelector("#options-sheet");
 
-function optionalNumber(selector) {
-  const value = document.querySelector(selector)?.value;
-  return value === "" || value == null ? null : Number(value);
-}
+let draftKey = null;
+let workout = null; // The workout being logged. Saved to localStorage after every change.
+let draftSaved = true;
+let saving = false;
+let history = [];
+let planOption = null;
+let startChoice = null;
+let startType = "Strength";
+let searchTimer = null;
+let toastTimer = null;
+let searchMatches = [];
 
-const strengthExerciseFallback = [
-    "Bench Press",
-    "Squat",
-    "Deadlift",
-    "Overhead Press",
-    "Barbell Row",
-    "Pull Ups",
-    "Lat Pulldown",
-    "Bicep Curl",
-    "Tricep Extension",
-    "Leg Press",
-    "Leg Curl",
-    "Leg Extension",
-    "Calf Raise",
-  "Other"
-];
+/* ---------- Small helpers ---------- */
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
 }
 
-function localExerciseMatches(query) {
-  const normalised = query.toLowerCase();
-  return strengthExerciseFallback.filter((name) => name.toLowerCase().includes(normalised)).map((name) => ({ id: "", name, bodyPart: null, target: null, equipment: null }));
+const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function formatDate(value) {
+  const label = new Date(`${value}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return value === localDate() ? `Today, ${label}` : label;
 }
 
-function toggleWorkoutFields() {
-  const workoutType = document.querySelector('select[name="workout_type"]').value;
-
-  const strengthFields = document.querySelector('.performance-strength');
-  const cardioFields = document.querySelector('.performance-cardio');
-
-  if (!strengthFields || !cardioFields) return;
-
-  const isStrengthWorkout = workoutType === "Strength";
-  strengthFields.querySelectorAll("input, select, textarea, button").forEach((field) => {
-    field.disabled = !isStrengthWorkout;
-  });
-
-  if (isStrengthWorkout) {
-    strengthFields.style.display = "block";
-    cardioFields.style.display = "none";
-  } else {
-    strengthFields.style.display = "none";
-    cardioFields.style.display = "block";
-  }
+function formatClock(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+  return parts.map((part) => String(part).padStart(2, "0")).join(":");
 }
 
-const form = document.querySelector("#workoutForm");
-const workoutTypeSelect = document.querySelector('select[name="workout_type"]');
-const draftStatus = document.querySelector("#workout-draft-status");
-const discardDraftButton = document.querySelector("#discard-workout-draft");
-const validationFeedback = document.querySelector("#workout-validation");
-let workoutDraftKey = null;
-let draftSaveTimer = null;
-let workoutSubmissionId = null;
-const submitButton = form.querySelector('input[type="submit"]');
-
-function fieldLabel(field) {
-  if (field.id === "DateInput") return "Date";
-  if (field.name === "session_duration_hr") return "Session duration";
-  if (field.classList.contains("entry-exercise")) {
-    const index = [...document.querySelectorAll(".entry-exercise")].indexOf(field) + 1;
-    return `Exercise ${index}`;
-  }
-  return field.closest(".input_group")?.querySelector("label")?.textContent.trim() || "This field";
+function formatSet({ reps, weight, unit }) {
+  return [weight ? `${weight} ${unit}` : null, reps ? `${reps} reps` : null].filter(Boolean).join(" × ") || "Done";
 }
 
-function showValidationFeedback(messages) {
-  validationFeedback.hidden = false;
-  validationFeedback.innerHTML = `<strong>Please complete the following:</strong><ul>${messages.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul>`;
+function showToast(message) {
+  window.clearTimeout(toastTimer);
+  toast.textContent = message;
+  toast.classList.add("is-visible");
+  toastTimer = window.setTimeout(() => toast.classList.remove("is-visible"), 2200);
 }
 
-function clearValidationFeedback() {
-  validationFeedback.hidden = true;
-  validationFeedback.replaceChildren();
+function setView(name, html) {
+  document.body.dataset.view = name;
+  app.innerHTML = html;
 }
 
-function draftValue(selector) {
-  return document.querySelector(selector)?.value || "";
-}
+/* ---------- Draft ---------- */
 
-function readWorkoutDraft() {
-  return {
-    sessionDate: draftValue("#DateInput"),
-    durationValue: draftValue('input[name="session_duration_hr"]'),
-    durationUnit: draftValue('select[name="duration_metric"]'),
-    workoutType: draftValue('select[name="workout_type"]'),
-    feelingScore: draftValue("#feelingRange"),
-    avgBpm: draftValue('input[name="avg_bpm"]'),
-    maxBpm: draftValue('input[name="max_bpm"]'),
-    waterIntake: draftValue('input[name="water_intake"]'),
-    distance: draftValue('input[name="distance"]'),
-    distanceUnit: draftValue('select[name="distance_unit"]'),
-    calories: draftValue('input[name="calories"]'),
-    pace: draftValue('input[name="pace"]'),
-    exercises: [...document.querySelectorAll(".exercise-entry")].map((entry) => ({
-      exerciseName: entry.querySelector(".entry-exercise").value,
-      exerciseExternalId: entry.querySelector(".entry-exercise-id").value,
-      sets: entry.querySelector(".entry-sets").value,
-      reps: entry.querySelector(".entry-reps").value,
-      weightValue: entry.querySelector(".entry-weight").value,
-      weightUnit: entry.querySelector(".entry-unit").value
-    }))
-  };
-}
-
-function updateDraftStatus(message) {
-  draftStatus.hidden = !message;
-  draftStatus.textContent = message || "";
-}
-
-function saveWorkoutDraft() {
-  if (!workoutDraftKey) return;
+function readDraft() {
   try {
-    sessionStorage.setItem(workoutDraftKey, JSON.stringify(readWorkoutDraft()));
-    discardDraftButton.hidden = false;
+    const draft = JSON.parse(localStorage.getItem(draftKey) || "null");
+    return draft?.version === 1 && Array.isArray(draft.exercises) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveDraft() {
+  if (!workout) return;
+  workout.lastActivityAt = Date.now();
+  try {
+    localStorage.setItem(draftKey, JSON.stringify(workout));
+    draftSaved = true;
   } catch (error) {
     console.warn("Could not save workout draft:", error);
+    draftSaved = false;
   }
+  const pill = document.querySelector("#draft-pill");
+  if (pill) pill.outerHTML = draftPill();
 }
 
-function scheduleDraftSave() {
-  if (!workoutDraftKey) return;
-  window.clearTimeout(draftSaveTimer);
-  draftSaveTimer = window.setTimeout(saveWorkoutDraft, 400);
+function clearDraft() {
+  workout = null;
+  localStorage.removeItem(draftKey);
 }
 
-function setDraftValue(selector, value) {
-  const field = document.querySelector(selector);
-  if (field && value != null) field.value = value;
+function draftPill() {
+  return draftSaved
+    ? `<span id="draft-pill" class="saved-pill">${icon("check")}Draft saved</span>`
+    : `<span id="draft-pill" class="saved-pill is-error">Draft not saved</span>`;
 }
 
-function restoreWorkoutDraft() {
-  if (!workoutDraftKey) return false;
-  try {
-    const draft = JSON.parse(sessionStorage.getItem(workoutDraftKey) || "null");
-    if (!draft || typeof draft !== "object") return false;
-    setDraftValue("#DateInput", draft.sessionDate);
-    setDraftValue('input[name="session_duration_hr"]', draft.durationValue);
-    setDraftValue('select[name="duration_metric"]', draft.durationUnit);
-    setDraftValue('select[name="workout_type"]', draft.workoutType);
-    setDraftValue("#feelingRange", draft.feelingScore);
-    setDraftValue('input[name="avg_bpm"]', draft.avgBpm);
-    setDraftValue('input[name="max_bpm"]', draft.maxBpm);
-    setDraftValue('input[name="water_intake"]', draft.waterIntake);
-    setDraftValue('input[name="distance"]', draft.distance);
-    setDraftValue('select[name="distance_unit"]', draft.distanceUnit);
-    setDraftValue('input[name="calories"]', draft.calories);
-    setDraftValue('input[name="pace"]', draft.pace);
-    document.querySelector("#exercise-entries").replaceChildren();
-    (draft.exercises || []).forEach((exercise) => addExercise({
-      exercise_name: exercise.exerciseName,
-      exercise_external_id: exercise.exerciseExternalId,
-      sets: exercise.sets,
-      reps: exercise.reps,
-      weight_value: exercise.weightValue,
-      weight_unit: exercise.weightUnit
-    }));
-    if (!document.querySelector(".exercise-entry")) addExercise();
-    toggleWorkoutFields();
-    discardDraftButton.hidden = false;
-    updateDraftStatus("Your saved workout draft has been restored.");
-    return true;
-  } catch (error) {
-    console.warn("Could not restore workout draft:", error);
-    return false;
-  }
+function preferredUnit() {
+  return localStorage.getItem(UNIT_KEY) === "lbs" ? "lbs" : "kg";
 }
 
-function clearWorkoutDraft() {
-  window.clearTimeout(draftSaveTimer);
-  if (workoutDraftKey) sessionStorage.removeItem(workoutDraftKey);
-  discardDraftButton.hidden = true;
-}
+/* ---------- Creating a workout ---------- */
 
-function exerciseEntry(exercise = {}) {
-  const row = document.createElement("div");
-  row.className = "exercise-entry performance_row";
-  row.innerHTML = `<div class="input_group exercise-picker"><label>Exercise</label><input class="entry-exercise" type="search" value="${escapeHtml(exercise.exercise_name || "")}" placeholder="Search exercises" autocomplete="off" required aria-autocomplete="list" aria-expanded="false"><input class="entry-exercise-id" type="hidden" value="${escapeHtml(exercise.exercise_external_id || "")}"><div class="exercise-suggestions" role="listbox" hidden></div><p class="exercise-help">Search the library, or type a custom exercise.</p></div>
-    <div class="input_group sets-group"><label>Sets</label><input class="entry-sets" type="number" min="1" value="${escapeHtml(exercise.sets ?? "")}" inputmode="numeric"></div>
-    <div class="input_group reps-group"><label>Reps</label><input class="entry-reps" type="number" min="1" value="${escapeHtml(exercise.reps ?? "")}" inputmode="numeric"></div>
-    <div class="input_group weight-group"><label>Weight</label><div class="weight_row"><input class="entry-weight" type="number" min="0" step="0.1" value="${escapeHtml(exercise.weight_value ?? "")}" inputmode="decimal"><select class="entry-unit"><option ${exercise.weight_unit === "lbs" ? "" : "selected"}>kg</option><option ${exercise.weight_unit === "lbs" ? "selected" : ""}>lbs</option></select></div></div>
-    ${exercise.rest ? `<div class="entry-rest"><span>Rest: ${exercise.rest}</span><button type="button" class="start-rest">Start timer</button></div>` : ""}
-    <button type="button" class="remove-exercise" aria-label="Remove exercise">×</button>`;
-  row.querySelector(".remove-exercise").addEventListener("click", () => {
-    if (document.querySelectorAll(".exercise-entry").length > 1) {
-      row.remove();
-      scheduleDraftSave();
-    }
-  });
-  row.querySelector(".start-rest")?.addEventListener("click", (event) => {
-    const seconds = Number.parseInt(exercise.rest, 10);
-    if (!Number.isFinite(seconds)) return;
-    const button = event.currentTarget;
-    button.disabled = true;
-    const timer = window.setInterval(() => {
-      const remaining = Math.max(0, seconds - Math.floor((Date.now() - startedAt) / 1000));
-      button.textContent = remaining ? `${remaining}s remaining` : "Rest complete";
-      if (!remaining) { window.clearInterval(timer); button.disabled = false; }
-    }, 250);
-    const startedAt = Date.now();
-    button.textContent = `${seconds}s remaining`;
-  });
-  initialiseExerciseSearch(row);
-  return row;
-}
-
-function initialiseExerciseSearch(row) {
-  const input = row.querySelector(".entry-exercise");
-  const idInput = row.querySelector(".entry-exercise-id");
-  const suggestions = row.querySelector(".exercise-suggestions");
-  let timer;
-
-  function selectExercise(exercise) {
-    input.value = exercise.name;
-    idInput.value = exercise.id || "";
-    suggestions.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    scheduleDraftSave();
-  }
-
-  function renderSuggestions(exercises, query) {
-    suggestions.replaceChildren();
-    const uniqueExercises = exercises.filter((exercise, index, all) => all.findIndex((item) => item.name.toLowerCase() === exercise.name.toLowerCase()) === index);
-    uniqueExercises.forEach((exercise) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "exercise-suggestion";
-      button.setAttribute("role", "option");
-      const details = [exercise.bodyPart, exercise.target, exercise.equipment].filter(Boolean).join(" · ");
-      button.innerHTML = `<strong>${escapeHtml(exercise.name)}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ""}`;
-      button.addEventListener("mousedown", (event) => { event.preventDefault(); selectExercise(exercise); });
-      suggestions.append(button);
-    });
-    const custom = document.createElement("button");
-    custom.type = "button";
-    custom.className = "exercise-suggestion exercise-suggestion--custom";
-    custom.textContent = `Use “${query}” as a custom exercise`;
-    custom.addEventListener("mousedown", (event) => { event.preventDefault(); selectExercise({ id: "", name: query }); });
-    suggestions.append(custom);
-    suggestions.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-  }
-
-  async function search(query) {
-    if (query.length < 2) { suggestions.hidden = true; input.setAttribute("aria-expanded", "false"); return; }
-    let exercises = localExerciseMatches(query);
-    try {
-      const response = await authenticatedFetch(`/api/exercises?q=${encodeURIComponent(query)}`);
-      if (response.ok) exercises = await response.json().then((data) => data.exercises || []);
-    } catch { /* Local matches and custom entry remain available offline. */ }
-    if (input.value.trim() === query) renderSuggestions(exercises, query);
-  }
-
-  input.addEventListener("input", () => {
-    idInput.value = "";
-    const query = input.value.trim();
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => search(query), 250);
-  });
-  input.addEventListener("blur", () => window.setTimeout(() => { suggestions.hidden = true; input.setAttribute("aria-expanded", "false"); }, 150));
-}
-
-function addExercise(exercise) {
-  document.querySelector("#exercise-entries").append(exerciseEntry(exercise));
-  scheduleDraftSave();
-}
-
-document.querySelector("#add-exercise")?.addEventListener("click", () => addExercise());
-document.querySelector("#repeat-workout")?.addEventListener("click", async () => {
-  try {
-    await getAuthenticatedUserId();
-    const response = await authenticatedFetch("/api/workouts?limit=1");
-    const data = await response.json();
-    const previous = data.workouts?.[0];
-    if (!response.ok || !previous?.exercises?.length) throw new Error("No prior workout is available yet.");
-    const container = document.querySelector("#exercise-entries"); container.replaceChildren();
-    previous.exercises.forEach(addExercise);
-    document.querySelector('select[name="workout_type"]').value = previous.workout_type || "Strength";
-    toggleWorkoutFields();
-    scheduleDraftSave();
-  } catch (error) { alert(error.message); }
-});
-
-workoutTypeSelect.addEventListener("change", () => {
-  toggleWorkoutFields();
-  scheduleDraftSave();
-});
-
-form.addEventListener("input", scheduleDraftSave);
-form.addEventListener("change", scheduleDraftSave);
-
-form.addEventListener("invalid", (event) => {
-  const field = event.target;
-  field.setAttribute("aria-invalid", "true");
-  const invalidFields = [...form.querySelectorAll(":invalid")];
-  showValidationFeedback([...new Set(invalidFields.map(fieldLabel))]);
-}, true);
-
-form.addEventListener("input", (event) => {
-  if (event.target.validity.valid) {
-    event.target.removeAttribute("aria-invalid");
-    const invalidFields = [...form.querySelectorAll(":invalid")];
-    if (invalidFields.length) showValidationFeedback([...new Set(invalidFields.map(fieldLabel))]);
-    else clearValidationFeedback();
-  }
-});
-
-discardDraftButton.addEventListener("click", () => {
-  form.reset();
-  document.querySelector("#exercise-entries").replaceChildren();
-  addExercise();
-  toggleWorkoutFields();
-  clearWorkoutDraft();
-  updateDraftStatus("Saved workout draft discarded.");
-});
-
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (submitButton.disabled) return;
-  clearValidationFeedback();
-
-  try {
-    await getAuthenticatedUserId();
-  } catch (error) {
-    alert(error.message);
-    return;
-  }
-
-  const payload = {
-    submission_id: workoutSubmissionId || crypto.randomUUID(),
-    session_date: document.getElementById("DateInput").value,
-    duration_value: optionalNumber('input[name="session_duration_hr"]'),
-    duration_unit: document.querySelector('select[name="duration_metric"]').value,
-    workout_type: document.querySelector('select[name="workout_type"]').value,
-    feeling_score: Number(document.getElementById("feelingRange").value),
-    avg_bpm: optionalNumber('input[name="avg_bpm"]'),
-    max_bpm: optionalNumber('input[name="max_bpm"]'),
-    water_intake_l: optionalNumber('input[name="water_intake"]'),
-    distance_value: optionalNumber('input[name="distance"]'),
-    distance_unit: document.querySelector('select[name="distance_unit"]')?.value || null,
-    calories_burned: optionalNumber('input[name="calories"]'),
-    avg_pace: optionalNumber('input[name="pace"]'),
-    exercises: workoutTypeSelect.value === "Strength" ? [...document.querySelectorAll(".exercise-entry")].map((entry) => ({
-      exercise_name: entry.querySelector(".entry-exercise").value,
-      exercise_external_id: entry.querySelector(".entry-exercise-id").value || null,
-      sets: entry.querySelector(".entry-sets").value === "" ? null : Number(entry.querySelector(".entry-sets").value),
-      reps: entry.querySelector(".entry-reps").value === "" ? null : Number(entry.querySelector(".entry-reps").value),
-      weight_value: entry.querySelector(".entry-weight").value === "" ? null : Number(entry.querySelector(".entry-weight").value),
-      weight_unit: entry.querySelector(".entry-unit").value
-    })) : [{ exercise_name: `${workoutTypeSelect.value} session` }]
+function makeExercise({ name, externalId = "", sets, reps, weight, unit, rest = DEFAULT_REST, target = "" }, sessionUnit) {
+  const last = recentExercises(history).find((item) => sameName(item.name, name));
+  const source = weight === undefined && last ? last : { weight, unit };
+  return {
+    id: crypto.randomUUID(),
+    name,
+    externalId: externalId || last?.externalId || "",
+    targetSets: sets ?? last?.sets ?? 3,
+    reps: reps === undefined ? last?.reps ?? 8 : reps,
+    weight: convertWeight(source.weight ?? null, source.unit || sessionUnit, sessionUnit),
+    rest,
+    target,
+    last: last ? formatSet(last) : "",
+    logged: []
   };
-  workoutSubmissionId = payload.submission_id;
-  const activeSession = JSON.parse(sessionStorage.getItem("liftmetrics_active_plan_session") || "null");
-  if (activeSession?.planId != null) Object.assign(payload, { plan_id: activeSession.planId, plan_session_index: activeSession.sessionIndex });
+}
 
-  submitButton.disabled = true;
-  submitButton.value = "Saving…";
+function createWorkout(workoutType, { exercises = [], plan = null, unit = preferredUnit() } = {}) {
+  const now = Date.now();
+  const items = exercises.map((exercise) => makeExercise(exercise, unit));
+  return {
+    version: 1,
+    submissionId: crypto.randomUUID(),
+    step: "active",
+    startedAt: now,
+    startDate: localDate(now),
+    lastActivityAt: now,
+    date: localDate(now),
+    unit,
+    workoutType,
+    plan,
+    exercises: items,
+    openId: items[0]?.id || null,
+    cardio: { distance: "", distanceUnit: "km", calories: "", pace: "" },
+    finish: { duration: "", durationEdited: false, feeling: "5", avgBpm: "", maxBpm: "", water: "" },
+    rest: null
+  };
+}
+
+function planWorkout({ planId, sessionIndex, session }, workoutType) {
+  return createWorkout(workoutType, {
+    plan: planId == null ? null : { planId, sessionIndex, name: session.name },
+    exercises: session.exercises.map((exercise) => ({
+      name: exercise.name,
+      ...parsePrescription(exercise.prescription),
+      rest: parseRest(exercise.rest),
+      target: [exercise.prescription, exercise.rest].filter(Boolean).join(" · ")
+    }))
+  });
+}
+
+function startWorkout() {
+  if (startChoice === "resume") {
+    workout = readDraft();
+    return workout ? renderWorkout() : renderStart();
+  }
+  if (readDraft() && !window.confirm("Starting a new workout will discard the one you have in progress. Continue?")) return;
+  if (startChoice === "plan") workout = planWorkout(planOption, startType);
+  else if (startChoice === "repeat") workout = createWorkout(startType, { exercises: summariseWorkoutExercises(history[0]) });
+  else workout = createWorkout(startType);
+  saveDraft();
+  renderWorkout();
+}
+
+/* ---------- Start screen ---------- */
+
+function startOptions() {
+  const options = [];
+  const draft = readDraft();
+  if (draft) {
+    const sets = draft.exercises.reduce((sum, exercise) => sum + exercise.logged.length, 0);
+    options.push({ id: "resume", icon: "play", title: "Resume workout", detail: `${draft.workoutType} · ${formatDate(draft.date)} · ${plural(sets, "set")} logged`, type: draft.workoutType });
+  }
+  if (planOption) {
+    const { session, isToday, isScheduled } = planOption;
+    const when = isToday ? "Today" : isScheduled ? `Next up, ${session.day}` : session.day;
+    options.push({ id: "plan", icon: "calendar", title: isToday ? "Continue my plan" : "Follow my plan", detail: `${session.name} · ${when}`, type: inferPlanWorkoutType(session) });
+  }
+  if (history[0]) {
+    const exercises = summariseWorkoutExercises(history[0]);
+    const detail = exercises.length ? `${exercises[0].name}${exercises.length > 1 ? ` + ${exercises.length - 1} more` : ""}` : history[0].workout_type;
+    options.push({ id: "repeat", icon: "repeat", title: "Repeat last workout", detail, type: history[0].workout_type });
+  }
+  options.push({ id: "empty", icon: "plus", title: "Start empty", detail: "Log a custom session", type: "Strength" });
+  return options;
+}
+
+function selectStart(id, options = startOptions()) {
+  const option = options.find((item) => item.id === id) || options[0];
+  startChoice = option.id;
+  startType = WORKOUT_TYPES.some(([type]) => type === option.type) ? option.type : "Strength";
+}
+
+function renderStart() {
+  const options = startOptions();
+  selectStart(options.some((option) => option.id === startChoice) ? startChoice : null, options);
+  const restDay = planOption?.isScheduled && !planOption.isToday;
+  setView("start", `<div class="view">
+    <header class="start-heading">
+      <p class="eyebrow">LOG WORKOUT</p>
+      <h1>${restDay ? "Not a scheduled day" : "Ready to train?"}</h1>
+      <p class="muted">${restDay ? "Training anyway? Pick up your next session early, or log something else." : "Choose how you want to start."}</p>
+    </header>
+    <div class="choices" role="radiogroup" aria-label="How to start">
+      ${options.map((option) => `<label class="choice"><input type="radio" name="start" value="${option.id}" ${option.id === startChoice ? "checked" : ""}>
+        <span>${icon(option.icon)}<span><strong>${escapeHtml(option.title)}</strong><small>${escapeHtml(option.detail)}</small></span><i class="tick">${icon("check")}</i></span></label>`).join("")}
+    </div>
+    <fieldset class="chips" id="type-picker" ${startChoice === "resume" ? "hidden" : ""}>
+      <legend>Session type</legend>
+      <div class="chip-grid">${WORKOUT_TYPES.map(([type, name]) => `<label class="chip"><input type="radio" name="type" value="${type}" ${type === startType ? "checked" : ""}><span>${icon(name)}${type}</span></label>`).join("")}</div>
+    </fieldset>
+    ${planOption ? `<a class="plan-link" href="plan.html">View full plan</a>` : ""}
+    <div class="start-actions"><button type="button" class="btn btn-primary" data-action="start" id="start-button">${startChoice === "resume" ? "Resume workout" : "Start workout"}</button></div>
+  </div>`);
+}
+
+/* ---------- Active workout ---------- */
+
+const isPast = () => workout.date !== workout.startDate;
+const isDone = (exercise) => exercise.logged.length >= exercise.targetSets;
+
+function renderWorkout() {
+  if (workout.step === "finish") renderFinish();
+  else renderActive();
+}
+
+function stepper(exercise, field, large = false) {
+  const { label, max, decimals } = STEPPERS[field];
+  const name = field === "weight" ? `${label} (${workout.unit})` : label;
+  const id = `${field}-${exercise.id}`;
+  const button = (direction, symbol, verb) => `<button type="button" data-action="step" data-field="${field}" data-id="${exercise.id}" data-direction="${direction}" aria-label="${verb} ${label.toLowerCase()}">${icon(symbol)}</button>`;
+  return `<div class="stepper ${large ? "stepper-large" : ""}"><label for="${id}">${name}</label>
+    <div class="stepper-row">${button(-1, "minus", "Decrease")}
+      <input id="${id}" type="number" min="${field === "targetSets" ? 1 : 0}" max="${max}" step="${decimals ? "any" : 1}" inputmode="${decimals ? "decimal" : "numeric"}" placeholder="–" value="${exercise[field] ?? ""}" data-field="${field}" data-id="${exercise.id}">
+      ${button(1, "plus", "Increase")}</div></div>`;
+}
+
+function exerciseCard(exercise) {
+  const open = exercise.id === workout.openId;
+  const done = isDone(exercise);
+  const count = exercise.logged.length;
+  const remaining = exercise.targetSets - count;
+  const summary = count ? `${count} of ${exercise.targetSets} sets · ${formatSet(exercise.logged.at(-1))}`
+    : `${plural(exercise.targetSets, "set")}${exercise.reps || exercise.weight ? ` · ${formatSet({ ...exercise, unit: workout.unit })}` : ""}`;
+  return `<section class="card exercise-card ${open ? "is-open" : ""} ${done ? "is-done" : ""}">
+    <button type="button" class="exercise-head" data-action="toggle" data-id="${exercise.id}" aria-expanded="${open}">
+      <span class="exercise-badge">${icon(done ? "check" : "dumbbell")}</span>
+      <span><strong>${escapeHtml(exercise.name)}</strong><small>${escapeHtml(summary)}</small></span>${icon("chevron")}
+    </button>
+    ${open ? `<div class="exercise-body">
+      ${exercise.target || exercise.last ? `<p class="hint">${[exercise.target && `Target: ${escapeHtml(exercise.target)}`, exercise.last && `Last time: ${escapeHtml(exercise.last)}`].filter(Boolean).join("<br>")}</p>` : ""}
+      ${stepper(exercise, "weight", true)}
+      <div class="stepper-pair">${stepper(exercise, "targetSets")}${stepper(exercise, "reps")}</div>
+      <div class="progress"><span>${count} / ${exercise.targetSets} sets completed</span><div class="progress-track"><i style="width:${Math.min(100, (count / exercise.targetSets) * 100)}%"></i></div></div>
+      <button type="button" class="btn btn-mint" data-action="save-set" data-id="${exercise.id}">${icon("check")}${done ? "Save extra set" : `Save set ${count + 1}`}</button>
+      ${count ? `<ul class="logged-sets">${exercise.logged.map((set, index) => `<li><button type="button" data-action="remove-set" data-id="${exercise.id}" data-index="${index}" aria-label="Remove set ${index + 1}, ${escapeHtml(formatSet(set))}">${escapeHtml(formatSet(set))} ✕</button></li>`).join("")}</ul>` : ""}
+      <div class="card-links">
+        <button type="button" class="btn btn-text btn-danger" data-action="remove-exercise" data-id="${exercise.id}">Remove</button>
+        ${remaining > 1 ? `<button type="button" class="btn btn-text" data-action="save-all" data-id="${exercise.id}">Save all ${remaining} sets</button>` : ""}
+      </div>
+    </div>` : ""}
+  </section>`;
+}
+
+function cardioCard() {
+  const { distance, distanceUnit, calories, pace } = workout.cardio;
+  const [, typeIcon] = WORKOUT_TYPES.find(([type]) => type === workout.workoutType);
+  return `<section class="card cardio-card">
+    <div class="cardio-title">${icon(typeIcon)}<div><h2>${workout.workoutType}</h2><p class="hint">All optional. Fill these in when you finish.</p></div></div>
+    <div class="field-with-unit"><label class="field">Distance<input type="number" data-group="cardio" data-name="distance" min="0" max="99999" step="any" inputmode="decimal" value="${escapeHtml(distance)}"></label>
+      <div class="segmented" role="radiogroup" aria-label="Distance unit">${["km", "miles"].map((unit) => `<label><input type="radio" name="distance-unit" value="${unit}" ${unit === distanceUnit ? "checked" : ""}><span>${unit}</span></label>`).join("")}</div></div>
+    <div class="field-grid">
+      <label class="field">Calories (kcal)<input type="number" data-group="cardio" data-name="calories" min="0" max="9999" step="any" inputmode="numeric" value="${escapeHtml(calories)}"></label>
+      <label class="field">Avg pace (min/km)<input type="text" data-group="cardio" data-name="pace" maxlength="6" placeholder="5:12" value="${escapeHtml(pace)}"></label>
+    </div>
+  </section>`;
+}
+
+function renderActive() {
+  const strength = workout.workoutType === "Strength";
+  setView("active", `<div class="view">
+    <header class="topbar">
+      <button type="button" class="icon-btn" data-action="back-to-start" aria-label="Back to start">${icon("back")}</button>
+      <div><h1>${escapeHtml(workout.plan?.name || `${workout.workoutType} workout`)}</h1>${draftPill()}</div>
+      <button type="button" class="icon-btn" data-action="options" aria-label="Workout details">${icon("more")}</button>
+    </header>
+    ${isPast() ? `<div class="timer is-past"><strong>Past workout</strong><span>You'll add the duration at the end</span></div>` : `<div class="timer"><strong id="elapsed" role="timer">00:00</strong><span>Elapsed time</span></div>`}
+    <button type="button" class="detail-pill" data-action="options">${icon("calendar")}<span>${formatDate(workout.date)} · ${workout.unit}</span><span>Edit</span></button>
+    ${strength ? "" : cardioCard()}
+    <div class="exercise-list">${workout.exercises.map(exerciseCard).join("") || (strength ? `<p class="empty">Add your first exercise to get going.</p>` : "")}</div>
+    <div class="action-bar">
+      <div id="rest" class="rest" hidden><div class="rest-ring" id="rest-ring"></div><div><small>Rest</small><strong id="rest-time"></strong></div>
+        <button type="button" data-action="rest-add">+15s</button><button type="button" data-action="rest-skip">Skip</button></div>
+      <div class="action-row"><button type="button" class="btn btn-outline" data-action="add-exercise">${icon("plus")}Exercise</button>
+        <button type="button" class="btn btn-primary" data-action="finish">Finish</button></div>
+    </div>
+  </div>`);
+  tick();
+}
+
+function tick() {
+  if (!workout || workout.step !== "active" || document.body.dataset.view !== "active") return;
+  const elapsed = document.querySelector("#elapsed");
+  if (elapsed) elapsed.textContent = formatClock((Date.now() - workout.startedAt) / 1000);
+  const panel = document.querySelector("#rest");
+  if (!panel) return;
+  const left = workout.rest ? Math.ceil((workout.rest.endsAt - Date.now()) / 1000) : 0;
+  if (workout.rest && left <= 0) {
+    const justEnded = Date.now() - workout.rest.endsAt < 5000;
+    workout.rest = null;
+    if (justEnded) {
+      showToast("Rest over. Next set!");
+      navigator.vibrate?.(200);
+    }
+  }
+  panel.hidden = !workout.rest;
+  if (!workout.rest) return;
+  document.querySelector("#rest-time").textContent = formatClock(left);
+  document.querySelector("#rest-ring").style.setProperty("--left", Math.min(1, left / workout.rest.total));
+}
+
+function findExercise(id) {
+  return workout.exercises.find((exercise) => exercise.id === id);
+}
+
+function setExerciseValue(exercise, field, value) {
+  const { max, decimals } = STEPPERS[field];
+  let next = toNumber(value);
+  if (next != null) next = Math.min(max, Math.max(0, decimals ? Math.round(next * 100) / 100 : Math.round(next)));
+  if (field === "targetSets") next = Math.max(1, exercise.logged.length, next || 1);
+  exercise[field] = next;
+  saveDraft();
+}
+
+function saveSets(exercise, count) {
+  for (let index = 0; index < count; index += 1) exercise.logged.push({ reps: exercise.reps, weight: exercise.weight, unit: workout.unit });
+  exercise.targetSets = Math.max(exercise.targetSets, exercise.logged.length);
+  const done = isDone(exercise);
+  if (done) workout.openId = workout.exercises.find((item) => !isDone(item))?.id || exercise.id;
+  workout.rest = exercise.rest && count === 1 && !isPast() && workout.exercises.some((item) => !isDone(item))
+    ? { total: exercise.rest, endsAt: Date.now() + exercise.rest * 1000 } : null;
+  saveDraft();
+  renderActive();
+  app.querySelector(`[data-action="save-set"]`)?.focus({ preventScroll: true });
+  if (done && workout.openId !== exercise.id) app.querySelector(".is-open")?.scrollIntoView({ block: "nearest" });
+  showToast(done ? `${exercise.name} complete` : `Set ${exercise.logged.length} of ${exercise.targetSets} saved`);
+}
+
+/* ---------- Finish and save ---------- */
+
+function openFinish() {
+  if (workout.workoutType === "Strength" && !workout.exercises.some((exercise) => exercise.logged.length)) {
+    return showToast(workout.exercises.length ? "Save at least one set first" : "Add an exercise first");
+  }
+  if (Number.isNaN(parsePace(workout.cardio.pace))) {
+    app.querySelector('[data-name="pace"]')?.focus();
+    return showToast("Enter pace like 5:12");
+  }
+  if (!workout.finish.durationEdited) workout.finish.duration = isPast() ? "" : String(Math.min(999, timerMinutes(workout)));
+  workout.step = "finish";
+  workout.rest = null;
+  saveDraft();
+  renderFinish();
+  window.scrollTo(0, 0);
+}
+
+function finishStats() {
+  const logged = workout.exercises.filter((exercise) => exercise.logged.length);
+  const sets = logged.reduce((sum, exercise) => sum + exercise.logged.length, 0);
+  const volume = totalVolume(logged, workout.unit);
+  const stats = [];
+  if (workout.cardio.distance) stats.push([`${workout.cardio.distance} ${workout.cardio.distanceUnit}`, "Distance"]);
+  if (logged.length) stats.push([logged.length, logged.length === 1 ? "Exercise" : "Exercises"], [sets, sets === 1 ? "Set" : "Sets"]);
+  if (volume) stats.push([`${volume.toLocaleString()} ${workout.unit}`, "Volume"]);
+  return stats;
+}
+
+const statsHtml = (stats) => stats.length ? `<div class="card stats">${stats.map(([value, label]) => `<div><strong>${escapeHtml(value)}</strong><span>${label}</span></div>`).join("")}</div>` : "";
+
+function renderFinish() {
+  const { duration, feeling, avgBpm, maxBpm, water } = workout.finish;
+  const logged = workout.exercises.filter((exercise) => exercise.logged.length);
+  const skipped = workout.exercises.length - logged.length;
+  const strength = workout.workoutType === "Strength";
+  const optional = (label, group, name, value, max, step, mode) => `<label class="field">${label}<input type="number" data-group="${group}" data-name="${name}" min="0" max="${max}" step="${step}" inputmode="${mode}" value="${escapeHtml(value)}"></label>`;
+  setView("finish", `<form class="view" id="finish-form" novalidate>
+    <header class="topbar"><button type="button" class="icon-btn" data-action="back-to-active" aria-label="Back to workout">${icon("back")}</button><div><h1>Workout summary</h1>${draftPill()}</div></header>
+    <div id="finish-errors" class="error" role="alert" hidden></div>
+    ${statsHtml(finishStats())}
+    ${skipped ? `<p class="notice">${plural(skipped, "exercise")} with no saved sets won't be included.</p>` : ""}
+    <section class="card field-grid">
+      <label class="field">Date<input id="finish-date" type="date" max="${localDate()}" value="${workout.date}" required></label>
+      <label class="field">Duration (mins)<input id="finish-duration" type="number" min="1" max="999" step="any" inputmode="numeric" value="${escapeHtml(duration)}" required></label>
+    </section>
+    <section class="card effort">
+      <div class="effort-head"><label for="feeling">How hard did it feel?</label><output id="feeling-value" for="feeling">${feeling}</output></div>
+      <input id="feeling" type="range" min="0" max="10" step="1" value="${feeling}">
+      <div class="effort-scale" aria-hidden="true"><span>0<br>Super easy</span><span>5<br>Moderate</span><span>10<br>Super hard</span></div>
+    </section>
+    ${logged.length ? `<details class="card"><summary>${plural(logged.length, "exercise")}${icon("chevron")}</summary><ul class="details-body summary-list">${logged.map((exercise) => `<li><strong>${escapeHtml(exercise.name)}</strong><span>${exercise.logged.map((set) => escapeHtml(formatSet(set))).join(", ")}</span></li>`).join("")}</ul></details>` : ""}
+    <details class="card" ${avgBpm || maxBpm || water ? "open" : ""}><summary>Add more details${icon("chevron")}</summary><div class="details-body field-grid">
+      ${optional("Average BPM", "finish", "avgBpm", avgBpm, 300, 1, "numeric")}
+      ${optional("Max BPM", "finish", "maxBpm", maxBpm, 300, 1, "numeric")}
+      ${optional("Water (L)", "finish", "water", water, 99, "any", "decimal")}
+      ${strength ? optional("Calories (kcal)", "cardio", "calories", workout.cardio.calories, 9999, "any", "numeric") : ""}
+    </div></details>
+    <button type="submit" class="btn btn-primary" id="save-workout">Save workout</button>
+  </form>`);
+}
+
+function showErrors(messages) {
+  const box = document.querySelector("#finish-errors");
+  if (!box) return;
+  box.hidden = false;
+  box.innerHTML = `<strong>We couldn't save this yet:</strong><ul>${messages.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul>`;
+  box.scrollIntoView({ block: "center" });
+}
+
+function buildPayload() {
+  const { finish, cardio } = workout;
+  const rows = buildExerciseRows(workout.exercises);
+  const distance = toNumber(cardio.distance);
+  const strength = workout.workoutType === "Strength";
+  return {
+    submission_id: workout.submissionId,
+    session_date: workout.date,
+    duration_value: toNumber(finish.duration),
+    duration_unit: "mins",
+    workout_type: workout.workoutType,
+    feeling_score: Number(finish.feeling),
+    avg_bpm: toNumber(finish.avgBpm),
+    max_bpm: toNumber(finish.maxBpm),
+    water_intake_l: toNumber(finish.water),
+    distance_value: strength ? null : distance,
+    distance_unit: strength || distance == null ? null : cardio.distanceUnit,
+    calories_burned: toNumber(cardio.calories),
+    avg_pace: strength ? null : parsePace(cardio.pace),
+    exercises: rows.length ? rows : [{ exercise_name: `${workout.workoutType} session` }],
+    ...(workout.plan ? { plan_id: workout.plan.planId, plan_session_index: workout.plan.sessionIndex } : {})
+  };
+}
+
+async function saveWorkout(form) {
+  if (saving) return;
+  const invalid = [...form.querySelectorAll("input")].filter((input) => {
+    const bad = !input.validity.valid;
+    input.toggleAttribute("aria-invalid", bad);
+    if (bad) {
+      input.setAttribute("aria-invalid", "true");
+      const details = input.closest("details");
+      if (details) details.open = true;
+    }
+    return bad;
+  });
+  if (invalid.length) return showErrors(invalid.map((input) => `${input.labels[0].textContent.trim()}: ${input.validationMessage}`));
+
+  saving = true;
+  const button = document.querySelector("#save-workout");
+  // Lock the page so nothing can change between sending and saving.
+  app.inert = true;
+  button.textContent = "Saving…";
   try {
     const response = await authenticatedFetch("/api/workouts", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload)
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildPayload())
     });
-
-    const data = await response.json();
-
-    if (response.ok) {
-      const completion = document.querySelector("#workout-completion");
-      completion.hidden = false;
-      completion.textContent = data.completion?.summary || "Activity logged successfully — nice work!";
-      clearWorkoutDraft();
-      workoutSubmissionId = null;
-      updateDraftStatus("");
-      sessionStorage.removeItem("liftmetrics_active_plan_session");
-      console.log(data);
-      form.reset();
-      document.querySelector("#exercise-entries").replaceChildren();
-      addExercise();
-      toggleWorkoutFields();
-    } else {
-      showValidationFeedback(data.errors || [data.error || "Failed to save workout"]);
-      console.error(data);
-    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return showErrors(data.errors || [data.error || "Something went wrong. Please try again."]);
+    renderSaved(data.completion?.summary);
   } catch (error) {
-    console.error("Error submitting workout:", error);
-    alert("Server error. Could not save workout.");
+    console.error("Error saving workout:", error);
+    showErrors(["We couldn't reach LiftMetrics. Your workout is still saved on this device, so try again when you're back online."]);
   } finally {
-    submitButton.disabled = false;
-    submitButton.value = "Submit";
+    saving = false;
+    app.inert = false;
+    if (button.isConnected) button.textContent = "Save workout";
+  }
+}
+
+function renderSaved(completion) {
+  const stats = [[`${workout.finish.duration} min`, "Duration"], ...finishStats()].slice(0, 4);
+  clearDraft();
+  setView("saved", `<div class="view saved">
+    <div class="saved-mark">${icon("check")}</div>
+    <h1 tabindex="-1">Workout saved!</h1>
+    <p class="muted">${escapeHtml(completion || "Nice work. That's one more in the bank.")}</p>
+    ${statsHtml(stats)}
+    <a class="btn btn-primary" href="history.html">View workout history</a>
+    <a class="btn btn-text" href="index.html">Back to home</a>
+  </div>`);
+  app.querySelector("h1").focus();
+  window.scrollTo(0, 0);
+}
+
+/* ---------- Sheets ---------- */
+
+function resultButton(exercise, index) {
+  const details = [exercise.bodyPart, exercise.target, exercise.equipment].filter(Boolean).join(" · ") || exercise.detail || "";
+  return `<button type="button" data-action="pick-exercise" data-index="${index}"><strong>${escapeHtml(exercise.name)}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ""}</button>`;
+}
+
+function renderDefaultExercises() {
+  const recent = recentExercises(history).slice(0, 6).map((exercise) => ({ name: exercise.name, id: exercise.externalId, detail: `Last time: ${formatSet(exercise)}` }));
+  const common = COMMON_EXERCISES.filter((name) => !recent.some((item) => sameName(item.name, name))).map((name) => ({ name, id: "" }));
+  searchMatches = [...recent, ...common];
+  exerciseResults.innerHTML = `${recent.length ? `<h3>Recent exercises</h3>${recent.map(resultButton).join("")}` : ""}<h3>Common exercises</h3>${common.map((exercise, index) => resultButton(exercise, index + recent.length)).join("")}`;
+}
+
+function renderMatches(matches, query) {
+  const unique = matches.filter((exercise, index) => matches.findIndex((item) => sameName(item.name, exercise.name)) === index);
+  const custom = unique.some((exercise) => sameName(exercise.name, query)) ? [] : [{ name: query, id: "" }];
+  searchMatches = [...unique, ...custom];
+  exerciseResults.innerHTML = unique.map(resultButton).join("") + (custom.length ? `<button type="button" class="custom" data-action="pick-exercise" data-index="${unique.length}">Add “${escapeHtml(query)}” as a custom exercise</button>` : "");
+}
+
+async function searchExercises(query) {
+  const needle = query.toLowerCase();
+  const local = [...recentExercises(history).map((exercise) => ({ name: exercise.name, id: exercise.externalId })), ...COMMON_EXERCISES.map((name) => ({ name, id: "" }))]
+    .filter((exercise) => exercise.name.toLowerCase().includes(needle));
+  renderMatches(local, query);
+  if (query.length < 2) return;
+  try {
+    const response = await authenticatedFetch(`/api/exercises?q=${encodeURIComponent(query)}`);
+    if (!response.ok) return;
+    const { exercises = [] } = await response.json();
+    if (exerciseSearch.value.trim() === query) renderMatches([...local, ...exercises], query);
+  } catch { /* Local matches and custom exercises still work offline. */ }
+}
+
+function openExerciseSheet() {
+  exerciseSearch.value = "";
+  renderDefaultExercises();
+  exerciseSheet.showModal();
+}
+
+function addExercise(match) {
+  const exercise = makeExercise({ name: match.name.slice(0, 100), externalId: match.id }, workout.unit);
+  workout.exercises.push(exercise);
+  workout.openId = exercise.id;
+  saveDraft();
+  exerciseSheet.close();
+  renderActive();
+  app.querySelector(".is-open")?.scrollIntoView({ block: "center" });
+}
+
+function openOptions() {
+  const date = document.querySelector("#options-date");
+  date.max = localDate();
+  date.value = workout.date;
+  optionsSheet.querySelector(`[name="unit"][value="${workout.unit}"]`).checked = true;
+  optionsSheet.showModal();
+}
+
+function changeUnit(unit) {
+  // Saved sets keep the unit they were logged in; only upcoming sets are converted.
+  workout.exercises.forEach((exercise) => { exercise.weight = convertWeight(exercise.weight, workout.unit, unit); });
+  workout.unit = unit;
+  localStorage.setItem(UNIT_KEY, unit);
+  saveDraft();
+}
+
+function changeDate(value) {
+  if (!value || value > localDate()) return false;
+  workout.date = value;
+  if (isPast()) workout.rest = null;
+  saveDraft();
+  return true;
+}
+
+/* ---------- Events ---------- */
+
+const actions = {
+  start: startWorkout,
+  login: () => login(),
+  reload: () => window.location.reload(),
+  "back-to-start": () => { startChoice = "resume"; renderStart(); },
+  "back-to-active": () => { workout.step = "active"; saveDraft(); renderActive(); },
+  options: openOptions,
+  "add-exercise": openExerciseSheet,
+  finish: openFinish,
+  "close-sheet": (button) => button.closest("dialog").close(),
+  "pick-exercise": (button) => addExercise(searchMatches[Number(button.dataset.index)]),
+  toggle: ({ dataset }) => {
+    workout.openId = workout.openId === dataset.id ? null : dataset.id;
+    saveDraft();
+    renderActive();
+    app.querySelector(`[data-action="toggle"][data-id="${dataset.id}"]`).focus({ preventScroll: true });
+  },
+  step: ({ dataset }) => {
+    const exercise = findExercise(dataset.id);
+    const step = STEPPERS[dataset.field].step(workout.unit) * Number(dataset.direction);
+    setExerciseValue(exercise, dataset.field, (exercise[dataset.field] || 0) + step);
+    if (dataset.field === "targetSets") {
+      renderActive();
+      app.querySelector(`[data-action="step"][data-field="targetSets"][data-direction="${dataset.direction}"]`).focus({ preventScroll: true });
+    } else document.getElementById(`${dataset.field}-${dataset.id}`).value = exercise[dataset.field] ?? "";
+  },
+  "save-set": ({ dataset }) => saveSets(findExercise(dataset.id), 1),
+  "save-all": ({ dataset }) => { const exercise = findExercise(dataset.id); saveSets(exercise, exercise.targetSets - exercise.logged.length); },
+  "remove-set": ({ dataset }) => { findExercise(dataset.id).logged.splice(Number(dataset.index), 1); saveDraft(); renderActive(); },
+  "remove-exercise": ({ dataset }) => {
+    const exercise = findExercise(dataset.id);
+    if (exercise.logged.length && !window.confirm(`Remove ${exercise.name} and its saved sets?`)) return;
+    workout.exercises = workout.exercises.filter((item) => item !== exercise);
+    workout.openId = workout.exercises.find((item) => !isDone(item))?.id || null;
+    saveDraft();
+    renderActive();
+  },
+  "rest-add": () => { workout.rest.endsAt += 15_000; workout.rest.total += 15; saveDraft(); tick(); },
+  "rest-skip": () => { workout.rest = null; saveDraft(); tick(); },
+  discard: () => {
+    if (!window.confirm("Discard this workout? This cannot be undone.")) return;
+    optionsSheet.close();
+    clearDraft();
+    startChoice = null;
+    renderStart();
+  }
+};
+
+document.addEventListener("click", (event) => {
+  if (event.target.matches("dialog")) return event.target.close(); // Tapped the backdrop.
+  const button = event.target.closest("[data-action]");
+  if (button) actions[button.dataset.action]?.(button);
+});
+
+app.addEventListener("input", ({ target }) => {
+  if (target.dataset.id) {
+    // Leave what is being typed alone; "change" tidies the displayed value.
+    if (target.dataset.field !== "targetSets") setExerciseValue(findExercise(target.dataset.id), target.dataset.field, target.value);
+  } else if (target.dataset.group) {
+    workout[target.dataset.group][target.dataset.name] = target.value;
+    saveDraft();
+  } else if (target.id === "finish-duration") {
+    workout.finish.duration = target.value;
+    workout.finish.durationEdited = target.value !== "";
+    saveDraft();
+  } else if (target.id === "feeling") {
+    workout.finish.feeling = target.value;
+    document.querySelector("#feeling-value").value = target.value;
+    saveDraft();
   }
 });
 
-async function allFunctions() {
-  limitDate();
-  toggleWorkoutFields();
-  addExercise();
-  const activeSession = JSON.parse(sessionStorage.getItem("liftmetrics_active_plan_session") || "null");
-  if (activeSession?.session) {
-    const banner = document.querySelector("#active-plan-session");
-    banner.hidden = false;
-    banner.textContent = `Following your plan: ${activeSession.session.day} · ${activeSession.session.name}. Targets are prefilled below.`;
-    document.querySelector("#exercise-entries").replaceChildren();
-    activeSession.session.exercises.forEach((exercise) => {
-      const match = exercise.prescription.match(/(\d+)\s*x\s*(\d+)/i);
-      addExercise({ exercise_name: exercise.name, sets: match?.[1] || null, reps: match?.[2] || null, rest: exercise.rest });
-    });
-    return;
+app.addEventListener("change", ({ target }) => {
+  if (target.dataset.id) {
+    const exercise = findExercise(target.dataset.id);
+    setExerciseValue(exercise, target.dataset.field, target.value);
+    target.value = exercise[target.dataset.field] ?? "";
+    if (target.dataset.field === "targetSets") {
+      const track = app.querySelector(".is-open .progress");
+      track.querySelector("span").textContent = `${exercise.logged.length} / ${exercise.targetSets} sets completed`;
+      track.querySelector("i").style.width = `${(exercise.logged.length / exercise.targetSets) * 100}%`;
+    }
+  } else if (target.name === "start") {
+    selectStart(target.value);
+    renderStart();
+    app.querySelector(`[name="start"][value="${startChoice}"]`).focus({ preventScroll: true });
+  } else if (target.name === "type") startType = target.value;
+  else if (target.name === "distance-unit") { workout.cardio.distanceUnit = target.value; saveDraft(); }
+  else if (target.id === "finish-date" && changeDate(target.value) && isPast() && !workout.finish.durationEdited) {
+    // The timer says nothing about a past workout, so ask for the duration.
+    workout.finish.duration = "";
+    document.querySelector("#finish-duration").value = "";
+    saveDraft();
   }
+});
 
-  const user = await getAuthenticatedUser();
-  if (!user?.sub) return;
-  workoutDraftKey = `liftmetrics:workout-draft:${user.sub}`;
-  restoreWorkoutDraft();
+app.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (event.target.id === "finish-form") saveWorkout(event.target);
+});
+
+optionsSheet.addEventListener("change", ({ target }) => {
+  if (target.name === "unit") changeUnit(target.value);
+  else if (target.id === "options-date" && !changeDate(target.value)) target.value = workout.date;
+});
+optionsSheet.addEventListener("close", () => { if (workout) renderActive(); });
+
+exerciseSearch.addEventListener("input", () => {
+  window.clearTimeout(searchTimer);
+  const query = exerciseSearch.value.trim();
+  if (!query) return renderDefaultExercises();
+  searchTimer = window.setTimeout(() => searchExercises(query), 350);
+});
+
+/* ---------- Loading ---------- */
+
+function takePendingPlan() {
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(PENDING_PLAN_KEY) || "null");
+    sessionStorage.removeItem(PENDING_PLAN_KEY);
+    return pending?.session?.exercises ? pending : null;
+  } catch {
+    return null;
+  }
 }
 
-window.addEventListener("load", allFunctions);
+async function fetchJson(url) {
+  try {
+    const response = await authenticatedFetch(url);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null; // The page still works without a plan or history to prefill from.
+  }
+}
+
+async function initialise() {
+  let user;
+  try {
+    user = await getAuthenticatedUser();
+  } catch (error) {
+    console.error("Could not check login:", error);
+    return setView("message", `<div class="view"><h1>Can't connect</h1><p class="muted">Check your connection and try again. Any workout in progress is still saved on this device.</p><button type="button" class="btn btn-primary" data-action="reload">Try again</button></div>`);
+  }
+  if (!user?.sub) {
+    return setView("message", `<div class="view"><h1>Log in to log a workout</h1><p class="muted">Your workouts are saved to your LiftMetrics account.</p><button type="button" class="btn btn-primary" data-action="login">Log in</button></div>`);
+  }
+
+  draftKey = `liftmetrics:active-workout:${user.sub}`;
+  const [planData, historyData] = await Promise.all([fetchJson("/api/plans/latest"), fetchJson("/api/workouts?limit=25")]);
+  history = historyData?.workouts || [];
+  const next = pickPlanSession(planData?.plan);
+  if (next) planOption = { ...next, planId: planData.plan_id, sessionIndex: next.index };
+
+  const draft = readDraft();
+  const pending = takePendingPlan();
+  if (pending) {
+    if (!draft) {
+      workout = planWorkout(pending, inferPlanWorkoutType(pending.session));
+      saveDraft();
+      return renderActive();
+    }
+    // Offer the chosen session, but never overwrite a workout in progress without asking.
+    planOption = { ...pending, isToday: false, isScheduled: false };
+    startChoice = "resume";
+    return renderStart();
+  }
+  if (draft && Date.now() - draft.lastActivityAt < RESUME_WINDOW_MS) {
+    workout = draft;
+    return renderWorkout();
+  }
+  renderStart();
+}
+
+window.setInterval(tick, 500);
+window.addEventListener("load", initialise);
